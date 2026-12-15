@@ -1,0 +1,9 @@
+{
+  "monitor": "ASUS XG43V",
+  "inputs": {"mac": 15, "pc": 18},
+  "slots": {"mac": 3, "linux": 2, "windows": 1},
+  "nodes": {"windows": "YOUR_WINDOWS_NODE_ID", "linux": "YOUR_LINUX_NODE_ID"},
+  "devices": {"K780": "Keyboard K780", "MX Master 3S": "Logitech MX Master 3S"},
+  "linux_ssh": "",
+  "wake_hyprland": false
+}

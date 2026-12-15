@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""DeskSwapper switches a shared monitor and Logitech devices."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import time
+
+
+CONFIG = Path.home() / ".config/deskswapper/config.json"
+TAILSCALE = "/opt/homebrew/bin/tailscale"
+MAC_LOGITECH = str(Path.home() / ".local/bin/deskswapper-hid")
+MAC_DDC = ["/opt/homebrew/bin/betterdisplaycli"]
+
+
+def configure(config):
+    global MONITOR, INPUT, SLOT, DEVICES, PC_NODES, PC_DDC, MAC_DDC_MONITOR, SSH, WAKE, REMOTE
+    MONITOR = config["monitor"]
+    INPUT = config["inputs"]
+    SLOT = {k: str(v) for k, v in config["slots"].items()}
+    DEVICES = list(config["devices"].items())
+    nodes = config["nodes"]
+    PC_NODES = {v: k for k, v in nodes.items()}
+    SSH = config.get("linux_ssh", "")
+    WAKE = config.get("wake_hyprland", False)
+    REMOTE = "~/.local/bin/deskswapper pc --display-only"
+    if config.get("legacy_linux"):
+        REMOTE = "~/.local/bin/asus-desk-switch dell --display-only"
+    if SSH and not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", SSH):
+        raise ValueError("Use an SSH config alias for linux_ssh.")
+    if not nodes or not set(nodes) <= {"windows", "linux"} or len(nodes) != len(PC_NODES):
+        raise ValueError("Supply a distinct Tailscale ID for each configured PC operating system.")
+    if any(not n or n.startswith("YOUR_") for n in PC_NODES):
+        raise ValueError("Replace the example node IDs or remove unused operating systems.")
+    if set(INPUT) != {"mac", "pc"} or len(set(INPUT.values())) != 2 or not all(
+            type(i) is int and 1 <= i <= 255 for i in INPUT.values()):
+        raise ValueError("Choose distinct monitor input codes from 1 to 255.")
+    slots = [SLOT[s] for s in ["mac", *nodes]]
+    if not set(slots) <= {"1", "2", "3"} or len(set(slots)) != len(slots):
+        raise ValueError("Use distinct slots from 1 to 3.")
+    if not MONITOR.strip() or not DEVICES or any(not a.strip() or not b.strip() for a, b in DEVICES):
+        raise ValueError("Supply a monitor and device names.")
+    PC_DDC = ["/usr/bin/ddcutil", "--model", MONITOR]
+    MAC_DDC_MONITOR = f"-name={MONITOR}"
+
+
+def run(args, *, timeout=10, env=None):
+    return subprocess.run(
+        args, check=True, capture_output=True, text=True, timeout=timeout, env=env
+    ).stdout.strip()
+
+
+def detect_pc_os():
+    try:
+        status = json.loads(run([TAILSCALE, "status", "--json"], timeout=4))
+        online = [
+            peer for peer in status["Peer"].values()
+            if peer.get("Online") and peer.get("ID") in PC_NODES
+        ]
+        if status["BackendState"] != "Running" or len(online) != 1:
+            raise RuntimeError("Cannot identify one active PC OS. Check Tailscale and try again.")
+        peer = online[0]
+        system = PC_NODES[peer["ID"]]
+        if peer["OS"] != system:
+            raise RuntimeError("The PC's Tailscale identity and OS disagree. Nothing switched.")
+        # Accept a relay reply too. A stale online flag alone is insufficient.
+        run([TAILSCALE, "ping", "--until-direct=false", "--c=1", "--timeout=3s",
+             peer["TailscaleIPs"][0]], timeout=5)
+        return system
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError,
+            TypeError, AttributeError) as error:
+        raise RuntimeError("Could not reach the PC through Tailscale. Nothing switched.") from error
+
+
+def pc_input():
+    response = run([*PC_DDC, "getvcp", "60"])
+    match = re.search(r"sl=0x([0-9a-f]+)", response, re.IGNORECASE)
+    if not match:
+        raise RuntimeError("The monitor did not report its active input.")
+    return int(match[1], 16)
+
+
+def wake_pc_display():
+    hypr = ["/usr/bin/hyprctl", "-i", "0"]
+
+    def screen():
+        monitors = json.loads(run([*hypr, "-j", "monitors"]))
+        return next((m for m in monitors if m["model"] == MONITOR), None)
+
+    monitor = screen()
+    if not monitor:
+        raise RuntimeError("The PC cannot see the monitor.")
+    if not monitor["dpmsStatus"]:
+        output = json.dumps(monitor["name"])
+        run([*hypr, "dispatch", f'hl.dsp.dpms({{action="on", monitor={output}}})'])
+        for _ in range(12):
+            time.sleep(0.25)
+            if (screen() or {}).get("dpmsStatus"):
+                return
+        raise RuntimeError("The PC display did not wake.")
+
+
+def switch_display(host, target, system):
+    value = INPUT[target]
+    if host == "mac":
+        if system == "linux" and SSH:
+            run(["/usr/bin/ssh", "-oBatchMode=yes", "-oConnectTimeout=3",
+                 SSH, REMOTE], timeout=25)
+            return
+        run([*MAC_DDC, "set", MAC_DDC_MONITOR, f"-ddc={value}", "-vcp=inputSelect"], timeout=16)
+        # A read can fail as the monitor changes inputs. Never move the devices
+        # on an unconfirmed write.
+        for _ in range(3):
+            time.sleep(0.7)
+            try:
+                actual = run([*MAC_DDC, "get", MAC_DDC_MONITOR, "-ddc", "-vcp=inputSelect"], timeout=5)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                continue
+            if actual == str(value):
+                return
+        raise RuntimeError("Monitor input unconfirmed. Keyboard and mouse stayed on the Mac.")
+
+    if target == "pc" and WAKE:
+        wake_pc_display()
+    if pc_input() == value:
+        return
+    run([*PC_DDC, "--noverify", "setvcp", "60", str(value)])
+    for _ in range(8):
+        time.sleep(0.4)
+        if pc_input() == value:
+            return
+    raise RuntimeError(f"The monitor did not confirm the input for {target}.")
+
+
+def device_switches(host, system):
+    slot = SLOT[system]
+    if host == "mac":
+        for name, _ in DEVICES:
+            try:
+                report = run([MAC_LOGITECH, "--hosts", name])
+                match = re.search(r"slot (\d+) of (\d+)$", report)
+                if not match or int(slot) > int(match[2]) or match[1] != SLOT["mac"]:
+                    raise RuntimeError(f"Check the configured slots for {name}. Nothing switched.")
+            except subprocess.CalledProcessError as error:
+                if "Input Monitoring" in (error.stdout or ""):
+                    raise RuntimeError(f"macOS could not open {name}. Check Input Monitoring or a stalled privacy service.") from error
+                raise
+        return [(name, [MAC_LOGITECH, "--switch", name, slot]) for name, _ in DEVICES]
+
+    paths = {}
+    for path in Path("/sys/class/hidraw").glob("*/device/uevent"):
+        try:
+            properties = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+        except FileNotFoundError:
+            continue  # A Bluetooth device disconnected during enumeration.
+        paths[properties.get("HID_NAME")] = f"/dev/{path.parent.parent.name}"
+    missing = [name for name, hid_name in DEVICES if hid_name not in paths]
+    if missing:
+        raise RuntimeError("Connect to the PC first: " + ", ".join(missing) + ".")
+    return [
+        (name, ["/usr/bin/solaar", "-D", paths[hid_name], "config", name, "change-host", slot])
+        for name, hid_name in DEVICES
+    ]
+
+
+def switch(host, target, display_only, check=False):
+    if target == host and not display_only:
+        raise RuntimeError("Run this from the computer currently holding the keyboard and mouse.")
+    system = "mac"
+    if target == "pc":
+        system = detect_pc_os() if host == "mac" else "linux"
+    commands = [] if display_only else device_switches(host, system)
+    if check:
+        print(f"{system}: input {INPUT[target]}, devices {[name for name, _ in commands]}, slot {SLOT[system]}")
+        return
+    switch_display(host, target, system)
+
+    # Use Solaar's direct command without having its tray app repeat the switch.
+    device_env = os.environ.copy()
+    if host == "pc":
+        device_env.pop("DISPLAY", None)
+        device_env.pop("WAYLAND_DISPLAY", None)
+    failures = []
+    for name, args in commands:
+        try:
+            run(args, env=device_env)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"{name}: {error}", file=sys.stderr)
+            failures.append(name)
+    if failures:
+        raise RuntimeError("The monitor switched, but these devices need Easy-Switch: " + ", ".join(failures) + ".")
+    print(f"Desk switched to {dict(mac='Mac', pc='PC')[target]}.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=("mac", "pc"))
+    parser.add_argument("--display-only", action="store_true")
+    parser.add_argument("--check", action="store_true", help="Report the route without switching anything")
+    args = parser.parse_args()
+    host = {"Linux": "pc", "Darwin": "mac"}.get(platform.system())
+    if not host:
+        parser.error("This desk switcher runs on Linux and macOS.")
+
+    try:
+        configure(json.loads(CONFIG.read_text()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"Check {CONFIG}: {error}", file=sys.stderr)
+        return 1
+
+    cache = Path.home() / ".cache"
+    cache.mkdir(exist_ok=True)
+    try:
+        with (cache / "deskswapper.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("The desk switch is already running.") from None
+            switch(host, args.target, args.display_only, args.check)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        detail = getattr(error, "stderr", None) or getattr(error, "stdout", None) or ""
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        message = (detail.strip() or str(error)).splitlines()[-1]
+        print(message, file=sys.stderr)
+        if host == "pc" and os.getenv("WAYLAND_DISPLAY"):
+            subprocess.run(["/usr/bin/notify-send", "DeskSwapper", message], check=False, timeout=3)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
