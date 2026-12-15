@@ -2,7 +2,7 @@
 
 Switch a shared monitor, keyboard and mouse from a Mac to a PC with one menu bar click. If the PC dual-boots, DeskSwapper checks which OS is online and chooses its Bluetooth slot. Windows and Linux can share one HDMI cable.
 
-Free MIT-licensed source for people comfortable using Terminal. This is a Hammerspoon module with a Python script and a small Swift helper. There is no bundled Mac app or Windows tray app.
+Free MIT-licensed source for people comfortable using Terminal. The Mac menu bar button and Linux desktop launcher share a Python switcher. The Mac uses a small Swift helper for Bluetooth.
 
 ## Check your desk first
 
@@ -36,7 +36,21 @@ From this folder run `./install.sh`. It compiles the helper locally, installs th
 
 On Windows, select the Mac input on the monitor and use the Mac Easy-Switch slot on both devices. Use short presses. A long press can start pairing. These manual controls also recover a partial switch.
 
-On Linux, install Python 3, ddcutil and Solaar. Verify device access as your user. Run this same installer and copy your private config to the same location. Run `~/.local/bin/deskswapper mac --check` before binding `~/.local/bin/deskswapper mac` to a shortcut. Check the Linux names in /sys/class/hidraw/*/device/uevent if a device is missing.
+## Install on Linux
+
+1. Install Python 3, ddcutil, Solaar and notify-send. Verify your account has access to the monitor and both Bluetooth devices.
+2. Run `./install.sh` as your desktop user. In `~/.config/deskswapper/config.json`, match the monitor, inputs, slots and devices to the Mac setup. Linux ignores the nodes field. No private Tailscale IDs need to be copied.
+3. While both devices are connected to Linux, run `~/.local/bin/deskswapper mac --check`. It reads the monitor input and checks the device paths without switching. Check the exact HID names in /sys/class/hidraw/*/device/uevent if a device is missing.
+4. Open DeskSwapper in the application menu to move everything to your Mac. Desktops that support launcher actions also offer **Restore this PC’s display only** and a read-only check. Pin the launcher to your panel if supported.
+
+For an existing Omarchy bar button, use these commands for its two actions. Replace the old executable and target together.
+
+| Action | Command |
+| --- | --- |
+| Return to Mac | `~/.local/bin/deskswapper mac` |
+| Restore PC display only | `~/.local/bin/deskswapper pc --display-only` |
+
+Use an absolute path if the panel does not expand the home directory. The installer leaves existing panel layouts alone.
 
 Optional for Linux: set linux_ssh to a verified SSH config alias on your Mac to use the Linux monitor controller. Test noninteractive SSH first. Set wake_hyprland to true on Linux for Hyprland with Lua dispatch and instance 0. With an empty alias the Mac uses BetterDisplay directly. Wake the PC yourself first in that case.
 
@@ -50,6 +64,6 @@ The helper filters HID++ replies in memory. DeskSwapper has no analytics, accoun
 
 Run `python3 -m unittest -v test_routes` for simulated routing tests. Run `./install.sh` to build with the local Swift compiler. The reference Linux round trip was tested on the original setup. Windows routing was checked without a physical round trip.
 
-To remove, delete the require line, reload Hammerspoon and remove ~/.hammerspoon/deskswapper.lua, ~/.local/bin/deskswapper and ~/.local/bin/deskswapper-hid. Delete ~/.config/deskswapper only if you no longer need your settings.
+To remove, delete the require line, reload Hammerspoon and remove ~/.hammerspoon/deskswapper.lua, ~/.local/bin/deskswapper and ~/.local/bin/deskswapper-hid. On Linux also remove deskswapper.desktop from the applications folder under XDG_DATA_HOME (normally ~/.local/share). Delete ~/.config/deskswapper only if you no longer need your settings.
 
 [MIT](LICENSE) · INITIATOR LLC. Independent project. Third-party software is not bundled.

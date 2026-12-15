@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=DeskSwapper
+Comment=Switch monitor, keyboard and mouse to the Mac
+Icon=video-display
+Exec=sh -c "exec \\"\\$HOME/.local/bin/deskswapper\\" mac"
+Terminal=false
+Categories=Utility;
+Actions=PCDisplay;Check;
+
+[Desktop Action PCDisplay]
+Name=Restore this PC's display only
+Exec=sh -c "exec \\"\\$HOME/.local/bin/deskswapper\\" pc --display-only"
+
+[Desktop Action Check]
+Name=Check the Mac route without switching
+Exec=sh -c "exec \\"\\$HOME/.local/bin/deskswapper\\" mac --check --notify"

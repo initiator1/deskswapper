@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -19,13 +20,14 @@ MAC_LOGITECH = str(Path.home() / ".local/bin/deskswapper-hid")
 MAC_DDC = ["/opt/homebrew/bin/betterdisplaycli"]
 
 
-def configure(config):
+def configure(config, *, local_pc=False):
     global MONITOR, INPUT, SLOT, DEVICES, PC_NODES, PC_DDC, MAC_DDC_MONITOR, SSH, WAKE, REMOTE
     MONITOR = config["monitor"]
     INPUT = config["inputs"]
     SLOT = {k: str(v) for k, v in config["slots"].items()}
     DEVICES = list(config["devices"].items())
-    nodes = config["nodes"]
+    # Only the Mac selects a booted PC. Keep network identities off Linux.
+    nodes = {} if local_pc else config["nodes"]
     PC_NODES = {v: k for k, v in nodes.items()}
     SSH = config.get("linux_ssh", "")
     WAKE = config.get("wake_hyprland", False)
@@ -34,14 +36,14 @@ def configure(config):
         REMOTE = "~/.local/bin/asus-desk-switch dell --display-only"
     if SSH and not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", SSH):
         raise ValueError("Use an SSH config alias for linux_ssh.")
-    if not nodes or not set(nodes) <= {"windows", "linux"} or len(nodes) != len(PC_NODES):
+    if (not local_pc and not nodes) or not set(nodes) <= {"windows", "linux"} or len(nodes) != len(PC_NODES):
         raise ValueError("Supply a distinct Tailscale ID for each configured PC operating system.")
     if any(not n or n.startswith("YOUR_") for n in PC_NODES):
         raise ValueError("Replace the example node IDs or remove unused operating systems.")
     if set(INPUT) != {"mac", "pc"} or len(set(INPUT.values())) != 2 or not all(
             type(i) is int and 1 <= i <= 255 for i in INPUT.values()):
         raise ValueError("Choose distinct monitor input codes from 1 to 255.")
-    slots = [SLOT[s] for s in ["mac", *nodes]]
+    slots = [SLOT[s] for s in (["mac", "linux"] if local_pc else ["mac", *nodes])]
     if not set(slots) <= {"1", "2", "3"} or len(set(slots)) != len(slots):
         raise ValueError("Use distinct slots from 1 to 3.")
     if not MONITOR.strip() or not DEVICES or any(not a.strip() or not b.strip() for a, b in DEVICES):
@@ -153,16 +155,27 @@ def device_switches(host, system):
                 raise
         return [(name, [MAC_LOGITECH, "--switch", name, slot]) for name, _ in DEVICES]
 
+    if not os.access("/usr/bin/solaar", os.X_OK):
+        raise RuntimeError("Install Solaar before moving the monitor.")
+    expected = {hid_name for _, hid_name in DEVICES}
     paths = {}
     for path in Path("/sys/class/hidraw").glob("*/device/uevent"):
         try:
             properties = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
         except FileNotFoundError:
             continue  # A Bluetooth device disconnected during enumeration.
-        paths[properties.get("HID_NAME")] = f"/dev/{path.parent.parent.name}"
+        hid_name = properties.get("HID_NAME")
+        if hid_name not in expected:
+            continue
+        if hid_name in paths:
+            raise RuntimeError(f"Multiple devices match {hid_name}. Nothing switched.")
+        paths[hid_name] = f"/dev/{path.parent.parent.name}"
     missing = [name for name, hid_name in DEVICES if hid_name not in paths]
     if missing:
         raise RuntimeError("Connect to the PC first: " + ", ".join(missing) + ".")
+    for name, hid_name in DEVICES:
+        if not os.access(paths[hid_name], os.R_OK | os.W_OK):
+            raise RuntimeError(f"Check Linux device permissions for {name}.")
     return [
         (name, ["/usr/bin/solaar", "-D", paths[hid_name], "config", name, "change-host", slot])
         for name, hid_name in DEVICES
@@ -177,8 +190,12 @@ def switch(host, target, display_only, check=False):
         system = detect_pc_os() if host == "mac" else "linux"
     commands = [] if display_only else device_switches(host, system)
     if check:
-        print(f"{system}: input {INPUT[target]}, devices {[name for name, _ in commands]}, slot {SLOT[system]}")
-        return
+        current = f", current input {pc_input()}" if host == "pc" else ""
+        summary = f"{system}: input {INPUT[target]}{current}"
+        if commands:
+            summary += f", {', '.join(name for name, _ in commands)} on slot {SLOT[system]}"
+        print(summary)
+        return summary
     switch_display(host, target, system)
 
     # Use Solaar's direct command without having its tray app repeat the switch.
@@ -198,20 +215,32 @@ def switch(host, target, display_only, check=False):
     print(f"Desk switched to {dict(mac='Mac', pc='PC')[target]}.")
 
 
+def notify(message):
+    if shutil.which("notify-send"):
+        try:
+            subprocess.run(["notify-send", "DeskSwapper", message], check=False, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=("mac", "pc"))
     parser.add_argument("--display-only", action="store_true")
     parser.add_argument("--check", action="store_true", help="Report the route without switching anything")
+    parser.add_argument("--notify", action="store_true", help="Show Linux desktop check results")
     args = parser.parse_args()
     host = {"Linux": "pc", "Darwin": "mac"}.get(platform.system())
     if not host:
         parser.error("This desk switcher runs on Linux and macOS.")
 
     try:
-        configure(json.loads(CONFIG.read_text()))
+        configure(json.loads(CONFIG.read_text()), local_pc=host == "pc")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        print(f"Check {CONFIG}: {error}", file=sys.stderr)
+        message = f"Check {CONFIG}: {error}"
+        print(message, file=sys.stderr)
+        if host == "pc":
+            notify(message)
         return 1
 
     cache = Path.home() / ".cache"
@@ -222,15 +251,17 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("The desk switch is already running.") from None
-            switch(host, args.target, args.display_only, args.check)
+            summary = switch(host, args.target, args.display_only, args.check)
+            if args.notify and summary:
+                notify(summary)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         detail = getattr(error, "stderr", None) or getattr(error, "stdout", None) or ""
         if isinstance(detail, bytes):
             detail = detail.decode(errors="replace")
         message = (detail.strip() or str(error)).splitlines()[-1]
         print(message, file=sys.stderr)
-        if host == "pc" and os.getenv("WAYLAND_DISPLAY"):
-            subprocess.run(["/usr/bin/notify-send", "DeskSwapper", message], check=False, timeout=3)
+        if host == "pc":
+            notify(message)
         return 1
     return 0
 

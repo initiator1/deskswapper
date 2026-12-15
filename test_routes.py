@@ -81,3 +81,58 @@ class Routing(unittest.TestCase):
         self.config["slots"]["windows"] = 3
         with self.assertRaises(ValueError):
             app["configure"](self.config)
+
+
+class LinuxReturn(unittest.TestCase):
+    def setUp(self):
+        config = json.loads((ROOT / "config.example.json").read_text())
+        config.pop("nodes")
+        app["configure"](config, local_pc=True)
+        self.calls = []
+        self.reports = iter([18, 15])
+
+    def command(self, args, **kwargs):
+        self.calls.append(args)
+        if "getvcp" in args:
+            return f"Input Source (sl=0x{next(self.reports):02x})"
+        if "change-host" in args:
+            self.assertNotIn("WAYLAND_DISPLAY", kwargs["env"])
+            self.assertNotIn("DISPLAY", kwargs["env"])
+        return ""
+
+    def run_route(self, check=False, devices=("Keyboard K780", "Logitech MX Master 3S")):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            paths = []
+            for i, name in enumerate(devices):
+                file = Path(directory) / f"hidraw{i}" / "device" / "uevent"
+                file.parent.mkdir(parents=True)
+                file.write_text(f"HID_NAME={name}\n")
+                paths.append(file)
+            with patch.object(Path, "glob", return_value=paths), patch("os.access", return_value=True), \
+                    patch.dict(switch.__globals__, run=self.command), patch("time.sleep"):
+                return switch("pc", "mac", False, check)
+
+    def test_linux_returns_to_mac_only_after_confirmation(self):
+        self.run_route()
+        self.assertEqual(self.calls[1][-3:], ["setvcp", "60", "15"])
+        self.assertIn("getvcp", self.calls[2])
+        self.assertEqual([a[-3:] for a in self.calls[3:]],
+                         [["K780", "change-host", "3"], ["MX Master 3S", "change-host", "3"]])
+
+    def test_linux_wrong_input_keeps_devices(self):
+        self.reports = iter([18] * 9)
+        with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+            self.run_route()
+        self.assertFalse(any("change-host" in a for a in self.calls))
+
+    def test_linux_missing_or_duplicate_device(self):
+        for devices in [("Keyboard K780",), ("Keyboard K780", "Keyboard K780", "Logitech MX Master 3S")]:
+            with self.assertRaises(RuntimeError):
+                self.run_route(devices=devices)
+            self.assertEqual(self.calls, [])
+
+    def test_linux_check_is_read_only(self):
+        self.assertIn("current input 18", self.run_route(check=True))
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("getvcp", self.calls[0])

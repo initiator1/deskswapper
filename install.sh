@@ -12,7 +12,12 @@ case "$(uname -s)" in
     install -m 755 build/deskswapper-hid "$bin/deskswapper-hid"
     install -m 644 deskswapper.lua "$HOME/.hammerspoon/deskswapper.lua"
     ;;
-  Linux) command -v python3 >/dev/null ;;
+  Linux)
+    command -v python3 >/dev/null
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$apps"
+    install -m 644 linux/deskswapper.desktop "$apps/deskswapper.desktop"
+    ;;
   *) echo "Install on macOS or Linux."; exit 1 ;;
 esac
 install -m 755 deskswapper "$bin/deskswapper"
