@@ -1,5 +1,5 @@
 # Platform integration
 
-2026-12-14 · Owner: maintainer. Linux launcher and shared return checks passed in Debian with simulated devices. The original Linux return script was verified on hardware before this integration. Confirm both launcher actions on the Linux desktop before claiming live acceptance.
+2026-12-15 · Maintainer. Windows source integrated and cross-built for x64. Seven simulated Windows checks and ten Python tests pass. Before a stable release, run the Windows read-only check and verify physical monitor readback and both Bluetooth connections on return. If DDC stops responding after the switch, confirm the controls stay on Windows and test manual recovery.
 
-Retrieve the original Windows return utility and its build instructions. Review for private settings, licenses and platform requirements before incorporating it. Verify the Windows monitor readback and both Logitech commands, and document recovery. Keep the release and website on the existing version until the combined package is verified.
+The Linux launcher passed simulated checks in Debian. Verify both launcher actions on a Linux desktop before promoting the preview. The earlier Linux return script worked on hardware.

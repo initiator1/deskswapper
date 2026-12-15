@@ -3,3 +3,7 @@ __pycache__/
 config.json
 build/
 .env*
+
+windows/**/bin/
+windows/**/obj/
+windows/publish/

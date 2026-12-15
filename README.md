@@ -2,7 +2,7 @@
 
 Switch a shared monitor, keyboard and mouse from a Mac to a PC with one menu bar click. If the PC dual-boots, DeskSwapper checks which OS is online and chooses its Bluetooth slot. Windows and Linux can share one HDMI cable.
 
-Free, MIT-licensed source. Set it up with an assistant or follow the manual steps below. The Mac menu bar button and Linux desktop launcher share a Python switcher. The Mac uses a small Swift helper for Bluetooth.
+Free, MIT-licensed source. Set it up with an assistant or follow the manual steps below. The Mac menu bar button and Linux desktop launcher share a Python switcher. The Mac uses a small Swift helper for Bluetooth. The optional [Windows tray app](windows/README.md) uses .NET 10. The new Windows and [Linux launchers](#install-on-linux) are source previews pending physical round-trip tests.
 
 ## Set up with an AI assistant
 
@@ -48,7 +48,13 @@ From this folder run `./install.sh`. It compiles the helper locally, installs th
 
 ## Getting back
 
-On Windows, select the Mac input on the monitor and use the Mac Easy-Switch slot on both devices. Use short presses. A long press can start pairing. These manual controls also recover a partial switch.
+Use the [Windows tray app](#install-on-windows) or [Linux desktop launcher](#install-on-linux). To switch manually, select the Mac input on the monitor and use the Mac Easy-Switch slot on both devices. Use short presses. A long press can start pairing. These manual controls also recover a partial switch.
+
+## Install on Windows
+
+The optional tray app returns the desk to the Mac. It requires an ASUS XG43V on HDMI 2, a K780 and an MX Master 3S. Both devices must use Windows slot 1 and Mac slot 3. The Mac connects by DisplayPort or HDMI 1. Other layouts need manual return.
+
+Follow the [Windows build, setup and recovery guide](windows/README.md). Run the read-only check before using the tray. Windows verifies stored Bluetooth host names locally. You do not need to share passwords or copy Mac network settings.
 
 ## Install on Linux
 
