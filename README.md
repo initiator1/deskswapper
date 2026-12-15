@@ -2,7 +2,21 @@
 
 Switch a shared monitor, keyboard and mouse from a Mac to a PC with one menu bar click. If the PC dual-boots, DeskSwapper checks which OS is online and chooses its Bluetooth slot. Windows and Linux can share one HDMI cable.
 
-Free MIT-licensed source for people comfortable using Terminal. The Mac menu bar button and Linux desktop launcher share a Python switcher. The Mac uses a small Swift helper for Bluetooth.
+Free, MIT-licensed source. Set it up with an assistant or follow the manual steps below. The Mac menu bar button and Linux desktop launcher share a Python switcher. The Mac uses a small Swift helper for Bluetooth.
+
+## Set up with an AI assistant
+
+Copy this prompt into your preferred assistant. For hands-on setup, use one with permission to run commands on your Mac. A chat-only assistant can walk you through the steps. You may still need to approve permissions, sign in or pair devices.
+
+```text
+Help me install DeskSwapper from https://github.com/initiator1/deskswapper on my Mac. Read the README and inspect the installer before running it. If you can’t run commands on my computer, guide me one step at a time.
+
+Check my Mac, monitor inputs and Logitech Bluetooth devices for compatibility first. Check for Hammerspoon, BetterDisplay and betterdisplaycli, Homebrew Python 3, Apple Command Line Tools and Tailscale. Install only missing supported tools from official sources. Ask before making a purchase, changing an account or joining a private network. Let me handle sign-ins, permission prompts and physical pairing. Never ask for passwords or publish device IDs.
+
+Preserve my existing Hammerspoon setup and DeskSwapper settings. Confirm the actual monitor input codes, operating systems, Tailscale peers and keyboard and mouse slots with me where needed. Don’t assume the example values match. Run the read-only checks from the README, explain how to switch back, and wait for my approval before moving the display or controls.
+```
+
+Prefer to do it yourself? [Check compatibility](#check-your-desk-first), then [follow the installation guide](#install-on-the-mac).
 
 ## Check your desk first
 
